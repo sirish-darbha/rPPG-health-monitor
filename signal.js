@@ -165,6 +165,42 @@ export function computeMagnitude(real, imag) {
   return mag;
 }
 
+// Find the strongest frequency (i.e. heart rate) within the physiological
+// range (freqMin to freqMax Hz, typically 0.75–3.0 Hz = 45–180 BPM).
+//
+// How it works:
+//   1. Each FFT bin represents a specific frequency: bin_index * samplingRate / bufferSize.
+//   2. We only look at bins within the heart rate range (ignore everything else).
+//   3. The bin with the highest magnitude is our best guess for the pulse frequency.
+//   4. "Prominence" measures how much the peak stands out from the average —
+//      a sharp, clear peak means a strong pulse signal; a flat spectrum means noise.
+//
+// Returns { frequencyHz, bpm, prominence }.
+export function findDominantPeak(magnitudes, samplingRate, bufferSize, freqMin, freqMax) {
+  const freqResolution = samplingRate / bufferSize;
+  const binMin = Math.ceil(freqMin / freqResolution);
+  const binMax = Math.min(Math.floor(freqMax / freqResolution), magnitudes.length - 1);
+
+  let peakBin = binMin;
+  let peakMag = magnitudes[binMin];
+  let bandSum = magnitudes[binMin];
+
+  for (let i = binMin + 1; i <= binMax; i++) {
+    bandSum += magnitudes[i];
+    if (magnitudes[i] > peakMag) {
+      peakMag = magnitudes[i];
+      peakBin = i;
+    }
+  }
+
+  const binCount = binMax - binMin + 1;
+  const meanBandMag = bandSum / binCount;
+  const prominence = meanBandMag > 0 ? peakMag / meanBandMag : 0;
+  const frequencyHz = peakBin * freqResolution;
+
+  return { frequencyHz, bpm: frequencyHz * 60, prominence };
+}
+
 export function computeSamplingRate(buf) {
   if (buf.count < 2) return 30;
   const { timestamps } = getBufferContents(buf);

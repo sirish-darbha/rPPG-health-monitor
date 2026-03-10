@@ -17,7 +17,7 @@
   <p id="hint"></p>
 
   <script type="module">
-    import { createBuffer, pushSample, getBufferContents, computeSamplingRate, preprocessSignal, fft, computeMagnitude } from './signal.js';
+    import { createBuffer, pushSample, getBufferContents, computeSamplingRate, preprocessSignal, fft, computeMagnitude, findDominantPeak } from './signal.js';
 
     const CONFIG = {
       BUFFER_SIZE: 256,

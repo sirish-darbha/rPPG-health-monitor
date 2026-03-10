@@ -8,6 +8,7 @@ import {
   preprocessSignal,
   fft,
   computeMagnitude,
+  findDominantPeak,
 } from '../signal.js';
 
 // --- Buffer tests ---
@@ -164,4 +165,103 @@ test('computeMagnitude returns Float64Array of length N/2', () => {
   const mag = computeMagnitude(real, imag);
   assert.ok(mag instanceof Float64Array);
   assert.equal(mag.length, N / 2);
+});
+
+// --- Peak search tests ---
+
+// Generate a 1.2 Hz sine wave (72 BPM) at 30 Hz sampling into 256 samples,
+// run FFT, then find the dominant peak in the 0.75–3.0 Hz band.
+// Pass: returned bpm is in [70, 74].
+test('findDominantPeak returns ~72 BPM for a 1.2 Hz sine', () => {
+  const N = 256;
+  const samplingRate = 30;
+  const real = new Float64Array(N);
+  const imag = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    real[i] = Math.sin(2 * Math.PI * 1.2 * i / samplingRate);
+  }
+  fft(real, imag);
+  const mag = computeMagnitude(real, imag);
+  const result = findDominantPeak(mag, samplingRate, N, 0.75, 3.0);
+  assert.ok(result.bpm >= 70 && result.bpm <= 74,
+    `Expected BPM in [70,74], got ${result.bpm}`);
+});
+
+// The peak must always be within [freqMin, freqMax] even if a stronger
+// frequency exists outside the band (e.g. a DC offset or high-freq noise).
+// Pass: frequencyHz is between 0.75 and 3.0.
+test('findDominantPeak returns frequency within the specified band', () => {
+  const N = 256;
+  const samplingRate = 30;
+  // Put a huge spike at bin 1 (~0.117 Hz, below freqMin) and a smaller one in-band
+  const mag = new Float64Array(N / 2);
+  mag[1] = 1000;  // out of band
+  const inBandBin = Math.round(1.5 / (samplingRate / N));  // ~1.5 Hz
+  mag[inBandBin] = 10;
+  const result = findDominantPeak(mag, samplingRate, N, 0.75, 3.0);
+  assert.ok(result.frequencyHz >= 0.75 && result.frequencyHz <= 3.0,
+    `Expected frequency in [0.75, 3.0], got ${result.frequencyHz}`);
+});
+
+// A sharp spike in an otherwise flat spectrum should have high prominence (> 2.0).
+// A flat spectrum (all bins equal) should have prominence ≈ 1.0.
+// Pass: sharp peak prominence > 2.0, flat prominence within [0.9, 1.1].
+test('findDominantPeak prominence is high for sharp peak, ~1 for flat', () => {
+  const N = 256;
+  const samplingRate = 30;
+  const freqRes = samplingRate / N;
+  const binMin = Math.ceil(0.75 / freqRes);
+  const binMax = Math.floor(3.0 / freqRes);
+
+  // Sharp peak: one bin is much larger than the rest
+  const sharpMag = new Float64Array(N / 2).fill(1);
+  const peakBin = Math.round(1.5 / freqRes);
+  sharpMag[peakBin] = 100;
+  const sharp = findDominantPeak(sharpMag, samplingRate, N, 0.75, 3.0);
+  assert.ok(sharp.prominence > 2.0,
+    `Expected prominence > 2.0 for sharp peak, got ${sharp.prominence}`);
+
+  // Flat spectrum: all bins equal
+  const flatMag = new Float64Array(N / 2).fill(5);
+  const flat = findDominantPeak(flatMag, samplingRate, N, 0.75, 3.0);
+  assert.ok(flat.prominence >= 0.9 && flat.prominence <= 1.1,
+    `Expected prominence ~1.0 for flat spectrum, got ${flat.prominence}`);
+});
+
+// All-zero magnitudes in the band — no signal at all. This simulates a
+// completely dark or static camera feed with no pulse information.
+// Pass: prominence is 0 (no peak stands out), bpm is still a number.
+test('findDominantPeak returns prominence 0 for all-zero magnitudes', () => {
+  const N = 256;
+  const mag = new Float64Array(N / 2);  // all zeros
+  const result = findDominantPeak(mag, 30, N, 0.75, 3.0);
+  assert.equal(result.prominence, 0);
+  assert.equal(typeof result.bpm, 'number');
+});
+
+// Two equally strong peaks in the band — ambiguous signal where two
+// frequencies compete. Should still return a valid result (picks one).
+// Prominence should be lower than a single-peak case because energy is
+// split across two bins, raising the band mean.
+// Pass: bpm is in valid range, prominence is lower than a single sharp peak.
+test('findDominantPeak handles two equal-strength peaks', () => {
+  const N = 256;
+  const samplingRate = 30;
+  const freqRes = samplingRate / N;
+
+  // Single peak for comparison
+  const singleMag = new Float64Array(N / 2).fill(1);
+  singleMag[Math.round(1.0 / freqRes)] = 50;
+  const singleResult = findDominantPeak(singleMag, samplingRate, N, 0.75, 3.0);
+
+  // Two equal peaks
+  const dualMag = new Float64Array(N / 2).fill(1);
+  dualMag[Math.round(1.0 / freqRes)] = 50;
+  dualMag[Math.round(2.0 / freqRes)] = 50;
+  const dualResult = findDominantPeak(dualMag, samplingRate, N, 0.75, 3.0);
+
+  assert.ok(dualResult.bpm >= 45 && dualResult.bpm <= 180,
+    `Expected bpm in [45,180], got ${dualResult.bpm}`);
+  assert.ok(dualResult.prominence < singleResult.prominence,
+    `Expected dual-peak prominence (${dualResult.prominence}) < single-peak (${singleResult.prominence})`);
 });
