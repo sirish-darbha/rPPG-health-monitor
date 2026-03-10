@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>rPPG Heart Rate Monitor</title>
+</head>
+<body>
+  <video id="video"></video>
+  <canvas id="overlay"></canvas>
+  <canvas id="capture" hidden></canvas>
+  <canvas id="waveform"></canvas>
+  <div id="bpm"></div>
+  <span id="status"></span>
+  <p id="hint"></p>
+
+  <script type="module">
+    import {} from './signal.js';
+
+    const CONFIG = {
+      BUFFER_SIZE: 256,
+      UPDATE_INTERVAL_MS: 2000,
+      MIN_VARIANCE: 0.5,
+      MAX_VARIANCE: 500,
+      MIN_PEAK_PROMINENCE: 0.4,
+      FREQ_MIN: 0.75,
+      FREQ_MAX: 3.0,
+      DETREND_WINDOW: 75,
+      SMOOTH_WINDOW: 5,
+      ROI_WIDTH_RATIO: 0.25,
+      ROI_HEIGHT_RATIO: 0.15,
+      ROI_Y_OFFSET_RATIO: 0.15,
+    };
+  </script>
+</body>
+</html>
