@@ -5,6 +5,7 @@ import {
   pushSample,
   getBufferContents,
   computeSamplingRate,
+  preprocessSignal,
 } from '../signal.js';
 
 // --- Buffer tests ---
@@ -65,4 +66,46 @@ test('computeSamplingRate returns 30 as default with < 2 samples', () => {
   assert.equal(computeSamplingRate(buf), 30);
   pushSample(buf, 100, 0);
   assert.equal(computeSamplingRate(buf), 30);
+});
+
+// --- Preprocessing tests ---
+
+// A constant signal has no drift, no oscillation — preprocessing should
+// remove the constant and leave all zeros.
+// Pass: every output value is 0.
+test('preprocessSignal of constant input is all zeros', () => {
+  const values = new Float64Array(64).fill(100);
+  const result = preprocessSignal(values, 15, 5);
+  assert.equal(result.length, 64);
+  for (let i = 0; i < result.length; i++) {
+    assert.ok(Math.abs(result[i]) < 1e-10, `Expected ~0 at index ${i}, got ${result[i]}`);
+  }
+});
+
+// A 1 Hz sine wave sampled at 30 Hz should survive preprocessing with
+// recognizable oscillations (positive and negative peaks).
+// Pass: output has both values > 0.01 and values < -0.01.
+test('preprocessSignal of sine wave retains oscillations', () => {
+  const n = 256;
+  const values = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    values[i] = Math.sin(2 * Math.PI * 1.0 * i / 30);
+  }
+  const result = preprocessSignal(values, 75, 5);
+  let hasPositive = false;
+  let hasNegative = false;
+  for (let i = 0; i < result.length; i++) {
+    if (result[i] > 0.01) hasPositive = true;
+    if (result[i] < -0.01) hasNegative = true;
+  }
+  assert.ok(hasPositive, 'Expected positive values in output');
+  assert.ok(hasNegative, 'Expected negative values in output');
+});
+
+// Output array must be the same length as input — no samples added or lost.
+// Pass: result.length === input.length.
+test('preprocessSignal output length equals input length', () => {
+  const values = new Float64Array(128).fill(50);
+  const result = preprocessSignal(values, 15, 5);
+  assert.equal(result.length, 128);
 });
