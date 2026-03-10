@@ -95,6 +95,76 @@ export function preprocessSignal(values, detrendWindow, smoothWindow) {
   return smoothed;
 }
 
+// Fast Fourier Transform — converts a time-domain signal into its frequency
+// components. This lets us find which frequencies (i.e. heart rates) are
+// present in the preprocessed green channel signal.
+//
+// Uses the Cooley-Tukey radix-2 decimation-in-time algorithm. This is the
+// standard efficient FFT approach that works by:
+//   1. Reordering the input by bit-reversing the sample indices
+//   2. Combining pairs of frequency components in log2(N) stages
+//
+// Operates in-place: the real[] and imag[] arrays are modified directly.
+// Both arrays must be the same length, which must be a power of 2.
+export function fft(real, imag) {
+  const N = real.length;
+
+  // Bit-reversal permutation: rearrange samples so that the butterfly
+  // operations in the next phase can work on adjacent elements.
+  for (let i = 1, j = 0; i < N; i++) {
+    let bit = N >> 1;
+    while (j & bit) {
+      j ^= bit;
+      bit >>= 1;
+    }
+    j ^= bit;
+    if (i < j) {
+      [real[i], real[j]] = [real[j], real[i]];
+      [imag[i], imag[j]] = [imag[j], imag[i]];
+    }
+  }
+
+  // Butterfly stages: combine pairs of sub-transforms at increasing sizes.
+  // At each stage, we multiply by "twiddle factors" (complex roots of unity)
+  // to recombine the frequency components correctly.
+  for (let size = 2; size <= N; size *= 2) {
+    const halfSize = size / 2;
+    const angle = -2 * Math.PI / size;
+    const wR = Math.cos(angle);
+    const wI = Math.sin(angle);
+
+    for (let i = 0; i < N; i += size) {
+      let tR = 1, tI = 0;
+      for (let j = 0; j < halfSize; j++) {
+        const a = i + j;
+        const b = a + halfSize;
+        const tr = tR * real[b] - tI * imag[b];
+        const ti = tR * imag[b] + tI * real[b];
+        real[b] = real[a] - tr;
+        imag[b] = imag[a] - ti;
+        real[a] += tr;
+        imag[a] += ti;
+        const newTR = tR * wR - tI * wI;
+        tI = tR * wI + tI * wR;
+        tR = newTR;
+      }
+    }
+  }
+}
+
+// Convert FFT output (complex numbers) to magnitudes — how strong each
+// frequency is. Returns only the first N/2 bins because the second half
+// is a mirror image (for real-valued input signals).
+// Each magnitude = sqrt(real² + imag²) for that frequency bin.
+export function computeMagnitude(real, imag) {
+  const half = real.length / 2;
+  const mag = new Float64Array(half);
+  for (let i = 0; i < half; i++) {
+    mag[i] = Math.sqrt(real[i] * real[i] + imag[i] * imag[i]);
+  }
+  return mag;
+}
+
 export function computeSamplingRate(buf) {
   if (buf.count < 2) return 30;
   const { timestamps } = getBufferContents(buf);
