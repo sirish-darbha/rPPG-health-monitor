@@ -363,6 +363,23 @@ hr_poc/
 
 ---
 
+## Task 15: Add favicon to suppress 404 error
+
+**Context:** Browsers automatically request `/favicon.ico` on page load. When served via a local HTTP server (e.g., `python3 -m http.server`), this generates a 404 console error. Adding a minimal inline favicon in `index.html` suppresses this.
+
+**Depends on:** Task 1
+
+**Changes:**
+- `index.html` `<head>`: Add `<link rel="icon" href="data:,">` — an empty data URI that satisfies the browser's favicon request with zero bytes and no external file.
+
+**Acceptance Criteria:**
+- [ ] No `favicon.ico` 404 error in the browser console
+- [ ] No new files added to the project
+
+**Complexity:** Trivial
+
+---
+
 ### Milestone 1: Live Video with ROI Overlay
 
 **Completes:** Webcam video streaming with a visible forehead alignment guide and project scaffolding
@@ -458,7 +475,7 @@ hr_poc/
 
 ## Verification
 - [ ] `node --test tests/unit.test.js` exits 0 with all tests passing
-- [ ] `index.html` opens directly in Chrome and Safari — zero external dependencies, no server required
+- [ ] `index.html` opens in Chrome and Safari via local HTTP server (e.g., `python3 -m http.server`) — zero external dependencies
 - [ ] BPM reading within ±5 BPM of manual pulse count under controlled conditions (still, well-lit, forehead centered)
 - [ ] All three quality guard conditions (low variance, high variance, low prominence) trigger `Unstable`
 - [ ] All tunable values are in `CONFIG` in `index.html` — no magic numbers in `signal.js` or tests
