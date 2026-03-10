@@ -17,7 +17,7 @@
   <p id="hint"></p>
 
   <script type="module">
-    import {} from './signal.js';
+    import { createBuffer, pushSample, getBufferContents, computeSamplingRate } from './signal.js';
 
     const CONFIG = {
       BUFFER_SIZE: 256,
@@ -33,6 +33,8 @@
       ROI_HEIGHT_RATIO: 0.15,
       ROI_Y_OFFSET_RATIO: 0.20,
     };
+
+    const signalBuffer = createBuffer(CONFIG.BUFFER_SIZE);
 
     const video = document.getElementById('video');
     const overlayCanvas = document.getElementById('overlay');
