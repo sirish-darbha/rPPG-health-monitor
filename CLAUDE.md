@@ -14,6 +14,7 @@ Browser-based rPPG heart rate monitor — detects BPM from webcam video of a use
 | [`docs/architecture.md`](docs/architecture.md) | Data flow and component architecture |
 | [`docs/design.md`](docs/design.md) | High-level design decisions and rationale |
 | [`docs/ADR.md`](docs/ADR.md) | Architectural decision records |
+| [`docs/implementation-plan-rules.md`](docs/implementation-plan-rules.md) | Rules and format for generating implementation plans |
 
 ## Rules
 
@@ -25,6 +26,7 @@ Browser-based rPPG heart rate monitor — detects BPM from webcam video of a use
 ## Workflow
 
 ### Planning (before any code)
+- When creating an implementation plan, follow [`docs/implementation-plan-rules.md`](docs/implementation-plan-rules.md).
 - Do NOT write code until a plan is agreed upon.
 - Break every task into small, focused changes — one function, one bug, or one feature per step.
 - Each step must be independently testable and small enough for human review.
