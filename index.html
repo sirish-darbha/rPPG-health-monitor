@@ -78,7 +78,7 @@
       const h = video.videoHeight;
       captureCanvas.width = w;
       captureCanvas.height = h;
-      const ctx = captureCanvas.getContext('2d');
+      const ctx = captureCanvas.getContext('2d', { willReadFrequently: true });
       ctx.drawImage(video, 0, 0, w, h);
 
       // Compute ROI bounds using the same CONFIG ratios as drawROI
@@ -101,11 +101,39 @@
       return sum / pixelCount;
     }
 
+    // Frame callback: extract green channel, push to buffer, re-register.
+    // Uses metadata.mediaTime when available (more accurate than wall clock).
+    function onFrame(now, metadata) {
+      const greenValue = extractGreenFromROI(video, captureCanvas);
+      const timestamp = metadata?.mediaTime ?? now / 1000;
+      pushSample(signalBuffer, greenValue, timestamp);
+
+      if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) {
+        video.requestVideoFrameCallback(onFrame);
+      } else {
+        requestAnimationFrame((t) => onFrame(t, null));
+      }
+    }
+
+    // Start the frame capture loop using the best available API.
+    function startCapture(video) {
+      if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) {
+        video.requestVideoFrameCallback(onFrame);
+      } else {
+        requestAnimationFrame((t) => onFrame(t, null));
+      }
+    }
+
     video.addEventListener('loadedmetadata', () => {
       drawROI(overlayCanvas, video.videoWidth, video.videoHeight);
     });
 
-    startCamera();
+    async function init() {
+      await startCamera();
+      startCapture(video);
+    }
+
+    init();
   </script>
 </body>
 </html>
