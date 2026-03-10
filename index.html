@@ -36,6 +36,7 @@
 
     const video = document.getElementById('video');
     const overlayCanvas = document.getElementById('overlay');
+    const captureCanvas = document.getElementById('capture');
     const bpm = document.getElementById('bpm');
 
     async function startCamera() {
@@ -66,6 +67,36 @@
       ctx.strokeStyle = 'rgba(0, 255, 0, 0.8)';
       ctx.lineWidth = 2;
       ctx.strokeRect(roiX, roiY, roiW, roiH);
+    }
+
+    // Capture current video frame, extract the ROI region,
+    // and return the average green channel value (0–255).
+    function extractGreenFromROI(video, captureCanvas) {
+      const w = video.videoWidth;
+      const h = video.videoHeight;
+      captureCanvas.width = w;
+      captureCanvas.height = h;
+      const ctx = captureCanvas.getContext('2d');
+      ctx.drawImage(video, 0, 0, w, h);
+
+      // Compute ROI bounds using the same CONFIG ratios as drawROI
+      const roiW = Math.round(w * CONFIG.ROI_WIDTH_RATIO);
+      const roiH = Math.round(h * CONFIG.ROI_HEIGHT_RATIO);
+      const roiX = Math.round((w - roiW) / 2);
+      const roiY = Math.round(h * CONFIG.ROI_Y_OFFSET_RATIO);
+
+      // getImageData returns a flat RGBA array: [R,G,B,A, R,G,B,A, ...].
+      // Green is at byte offset 1 in each 4-byte pixel group.
+      // We sum every green byte and divide by pixel count to get the
+      // spatial average — one scalar per frame, the raw rPPG signal.
+      const imageData = ctx.getImageData(roiX, roiY, roiW, roiH);
+      const data = imageData.data;
+      let sum = 0;
+      const pixelCount = data.length / 4;
+      for (let i = 1; i < data.length; i += 4) {
+        sum += data[i];
+      }
+      return sum / pixelCount;
     }
 
     video.addEventListener('loadedmetadata', () => {
