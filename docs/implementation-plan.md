@@ -1,42 +1,69 @@
 # Implementation Plan: Browser-based rPPG Heart Rate Monitor
 
-**Goal:** Build a single-file, zero-dependency browser app that estimates heart rate (BPM) from webcam video using green channel rPPG, accurate to ±5 BPM under controlled conditions.
+**Goal:** Build a zero-dependency browser app that estimates heart rate (BPM) from webcam video using green channel rPPG, accurate to ±5 BPM under controlled conditions. Pure signal processing functions live in `signal.js` (importable, unit-tested via Node); all DOM/camera/UI wiring lives in `index.html`.
 
 **Scope:**
-- In scope: Webcam capture, ROI overlay, green channel extraction, signal preprocessing, FFT-based BPM estimation, signal quality gating, waveform display, calibration state
+- In scope: Webcam capture, ROI overlay, green channel extraction, signal preprocessing, FFT-based BPM estimation, signal quality gating, waveform display, calibration state, automated unit tests for pure functions
 - Out of scope: SpO₂, HRV, motion compensation, multi-face, mobile optimization, backend, persistence
 
 **Prerequisites:**
 - All project docs (PRD, architecture, design, ADRs) are finalized and agreed upon
 - Development machine has Chrome or Safari with webcam access
+- Node.js installed (for running unit tests via `node --test`)
 
 ---
 
-## Task 1: Create HTML skeleton with CONFIG object
+## Project Structure
 
-**Context:** Every subsequent task builds on a base HTML file. The CONFIG object is the single source of truth for all tunable values (per CLAUDE.md). Establishing the file structure and config first prevents scattering magic numbers across later tasks.
+```
+hr_poc/
+├── index.html          ← app shell: HTML, CSS, CONFIG, DOM wiring, camera, frame loop, UI
+├── signal.js           ← pure functions: buffer, preprocessing, FFT, peak search, variance
+├── package.json        ← {"type": "module"} — enables ES module imports for Node test runner
+├── tests/
+│   └── unit.test.js    ← automated tests: node --test tests/unit.test.js
+└── docs/               ← project documentation (already exists)
+```
+
+**Separation of concerns:**
+- `signal.js`: All pure, testable functions. No DOM access, no browser APIs, no global CONFIG reads. Functions accept algorithm parameters explicitly so they can be tested in isolation.
+- `index.html`: CONFIG object (single source of truth per CLAUDE.md), DOM event handlers, camera/frame loop, `updateBPM()` orchestration (calls `signal.js` functions with CONFIG values), UI rendering, `extractGreenFromROI` (needs canvas API).
+- `tests/unit.test.js`: Imports named exports from `../signal.js`. Uses Node's built-in `node:test` and `node:assert/strict`. Zero dependencies.
+- `package.json`: Contains only `{"type": "module"}`. No dependencies, no scripts. Exists solely to enable ES module `import` syntax in Node.
+
+---
+
+## Task 1: Scaffold project files
+
+**Context:** Establishes the project structure before any logic is written. The CONFIG object is the single source of truth for all tunable values (per CLAUDE.md). `signal.js` starts as an empty module. `package.json` with `{"type": "module"}` is the minimum needed to run ES module tests in Node — no packages are installed.
 
 **Depends on:** None
 
 **Changes:**
-- `index.html`: Create file with `<!DOCTYPE html>`, `<head>` (title, meta charset/viewport), `<body>` with placeholder elements (`<video>`, two `<canvas>` elements — one hidden for pixel access, one for waveform), BPM display `<div>`, status `<span>`, hint `<p>`. Add `<script>` block containing `const CONFIG = { ... }` with all tunable values:
-  - `BUFFER_SIZE: 256`
-  - `UPDATE_INTERVAL_MS: 2000`
-  - `MIN_VARIANCE: 0.5`
-  - `MAX_VARIANCE: 500`
-  - `MIN_PEAK_PROMINENCE: 0.4`
-  - `FREQ_MIN: 0.75`
-  - `FREQ_MAX: 3.0`
-  - `DETREND_WINDOW: 75`
-  - `SMOOTH_WINDOW: 5`
-  - `ROI_WIDTH_RATIO: 0.25`
-  - `ROI_HEIGHT_RATIO: 0.15`
-  - `ROI_Y_OFFSET_RATIO: 0.15`
+- `package.json`: Create with `{"type": "module"}`. No dependencies.
+- `signal.js`: Create as an empty ES module with a placeholder comment.
+- `tests/unit.test.js`: Create with `import { test } from 'node:test'; import assert from 'node:assert/strict';`. No test cases yet.
+- `index.html`: Create with `<!DOCTYPE html>`, `<head>` (title, meta charset/viewport), `<body>` with placeholder elements: `<video id="video">`, `<canvas id="overlay">` (ROI), `<canvas id="capture">` (hidden, pixel access), `<canvas id="waveform">`, `<div id="bpm">`, `<span id="status">`, `<p id="hint">`. Add `<script type="module">` block containing:
+  - `import {} from './signal.js';` (placeholder, updated as exports are added)
+  - `const CONFIG = { ... }` with all tunable values:
+    - `BUFFER_SIZE: 256`
+    - `UPDATE_INTERVAL_MS: 2000`
+    - `MIN_VARIANCE: 0.5`
+    - `MAX_VARIANCE: 500`
+    - `MIN_PEAK_PROMINENCE: 0.4`
+    - `FREQ_MIN: 0.75`
+    - `FREQ_MAX: 3.0`
+    - `DETREND_WINDOW: 75`
+    - `SMOOTH_WINDOW: 5`
+    - `ROI_WIDTH_RATIO: 0.25`
+    - `ROI_HEIGHT_RATIO: 0.15`
+    - `ROI_Y_OFFSET_RATIO: 0.15`
 
 **Acceptance Criteria:**
 - [ ] `index.html` opens in Chrome without errors in the console
-- [ ] `CONFIG` object is accessible from the browser console and contains all keys listed above
-- [ ] All DOM elements (`video`, both canvases, BPM display, status span, hint text) are present in the DOM
+- [ ] `CONFIG` object contains all 12 keys listed above (verified via browser console)
+- [ ] All DOM elements (`video`, `overlay`, `capture`, `waveform`, `bpm`, `status`, `hint`) are present
+- [ ] `node --test tests/unit.test.js` exits with code 0
 
 **Complexity:** Trivial
 
@@ -44,12 +71,12 @@
 
 ## Task 2: Implement webcam capture and video display
 
-**Context:** The app needs live webcam video as its input source. This task requests camera access via `getUserMedia` and pipes the stream to the `<video>` element. It also handles the permission-denied case gracefully.
+**Context:** The app needs live webcam video as its input source. This task requests camera access via `getUserMedia` and pipes the stream to the `<video>` element. Handles the permission-denied case gracefully.
 
 **Depends on:** Task 1
 
 **Changes:**
-- `index.html` `<script>`: Add `async function startCamera()` that calls `navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } } })`, sets `video.srcObject`, and calls `video.play()`. On error, display a message in the BPM display area. Call `startCamera()` on page load.
+- `index.html` `<script>`: Add `async function startCamera()` that calls `navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } } })`, sets `video.srcObject`, calls `video.play()`. On error, set `bpm.textContent` to an error message. Call `startCamera()` on page load.
 
 **Acceptance Criteria:**
 - [ ] Opening `index.html` triggers a webcam permission prompt
@@ -67,13 +94,13 @@
 **Depends on:** Task 2
 
 **Changes:**
-- `index.html`: Style the video and overlay canvas to stack via CSS (`position: relative` container, `position: absolute` overlay canvas)
-- `index.html` `<script>`: Add `function drawROI(canvas, videoWidth, videoHeight)` that computes ROI rectangle from `CONFIG.ROI_WIDTH_RATIO`, `CONFIG.ROI_HEIGHT_RATIO`, `CONFIG.ROI_Y_OFFSET_RATIO` relative to the video dimensions, and draws a semi-transparent green rectangle with a border. Call `drawROI` once video dimensions are known (on `loadedmetadata` event) and resize the overlay canvas to match video display size.
+- `index.html` CSS: Wrap video and overlay canvas in a `position: relative` container; overlay canvas gets `position: absolute; top: 0; left: 0; pointer-events: none`.
+- `index.html` `<script>`: Add `function drawROI(canvas, videoWidth, videoHeight)` that computes the ROI rectangle from `CONFIG.ROI_WIDTH_RATIO`, `CONFIG.ROI_HEIGHT_RATIO`, `CONFIG.ROI_Y_OFFSET_RATIO`, draws a semi-transparent green rectangle with a 2px border. On `video.loadedmetadata`, resize overlay canvas to match video display size and call `drawROI`.
 
 **Acceptance Criteria:**
 - [ ] A green-bordered rectangle is visible overlaying the video, centered horizontally and in the upper portion of the frame
-- [ ] The ROI rectangle resizes correctly if CONFIG ratios are changed
-- [ ] The overlay does not block or obscure the video feed underneath
+- [ ] The ROI rectangle resizes proportionally if CONFIG ratios are changed
+- [ ] The overlay does not block pointer events or obscure the video feed
 
 **Complexity:** Low
 
@@ -81,17 +108,17 @@
 
 ## Task 4: Extract green channel average from ROI pixels
 
-**Context:** Each video frame must yield a single green channel scalar — the raw rPPG signal. This uses the hidden canvas to access pixel data via `getImageData`, restricted to the ROI region.
+**Context:** Each video frame must yield a single green channel scalar — the raw rPPG signal. Uses the hidden capture canvas to access pixel data via `getImageData`, restricted to the ROI region. Requires canvas API — stays in `index.html`.
 
 **Depends on:** Task 3
 
 **Changes:**
-- `index.html` `<script>`: Add `function extractGreenFromROI(video, hiddenCanvas)` that draws the current video frame onto the hidden canvas, computes ROI bounds (same formula as Task 3), calls `getImageData` for the ROI region, iterates pixels to compute the average green channel value (index 1 of every 4-byte pixel), and returns the scalar.
+- `index.html` `<script>`: Add `function extractGreenFromROI(video, captureCanvas)` that draws the current video frame onto the capture canvas at native resolution, computes ROI bounds using the same CONFIG-based formula as `drawROI` (with `video.videoWidth`/`video.videoHeight`), calls `getImageData` for the ROI, iterates every 4th byte (green = index 1), and returns the scalar average.
 
 **Acceptance Criteria:**
-- [ ] `extractGreenFromROI` returns a number between 0 and 255 when video is active
-- [ ] Calling the function twice on the same frame returns the same value (deterministic)
-- [ ] The function uses the ROI bounds from CONFIG, not hardcoded coordinates
+- [ ] `extractGreenFromROI` returns a number in [0, 255] when video is active
+- [ ] Calling the function twice on the same paused frame returns the same value (deterministic)
+- [ ] The function uses CONFIG ratios for ROI bounds — no hardcoded coordinates
 
 **Complexity:** Low
 
@@ -99,17 +126,24 @@
 
 ## Task 5: Implement circular signal buffer with timestamps
 
-**Context:** The signal buffer stores the last 256 green channel samples and their timestamps. It must handle variable frame rates and provide the data needed for FFT and preprocessing.
+**Context:** The signal buffer stores the last 256 green channel samples and their timestamps. Must handle variable frame rates and provide data for FFT and preprocessing. Pure data structure operations — lives in `signal.js` with unit tests.
 
-**Depends on:** Task 1 (uses CONFIG.BUFFER_SIZE)
+**Depends on:** Task 1
 
 **Changes:**
-- `index.html` `<script>`: Add signal buffer state: `const signalBuffer = { values: new Float64Array(CONFIG.BUFFER_SIZE), timestamps: new Float64Array(CONFIG.BUFFER_SIZE), count: 0, index: 0 }`. Add `function pushSample(value, timestamp)` that writes to the current index (mod BUFFER_SIZE), increments count and index. Add `function getBufferContents()` that returns the filled portion of values and timestamps in chronological order (handles wrap-around). Add `function computeSamplingRate()` that returns the average sampling rate from the timestamp series.
+- `signal.js`: Add and export:
+  - `export function createBuffer(size)` — returns `{ values: new Float64Array(size), timestamps: new Float64Array(size), count: 0, index: 0 }`
+  - `export function pushSample(buf, value, timestamp)` — writes to `buf.index % size`, increments count (capped at size) and index
+  - `export function getBufferContents(buf)` — returns `{ values, timestamps }` as chronologically ordered `Float64Array` slices (handles circular wrap)
+  - `export function computeSamplingRate(buf)` — returns mean samples/second from timestamps; returns 30 as default if < 2 samples
+- `index.html` `<script>`: Update import to include buffer functions. Add `const signalBuffer = createBuffer(CONFIG.BUFFER_SIZE);`
+- `tests/unit.test.js`: Add tests for all four buffer functions.
 
 **Acceptance Criteria:**
-- [ ] After pushing 10 samples, `getBufferContents()` returns exactly 10 values in insertion order
-- [ ] After pushing 300 samples (more than BUFFER_SIZE=256), `getBufferContents()` returns exactly 256 values, oldest samples discarded
-- [ ] `computeSamplingRate()` returns a plausible value (~30 Hz) given evenly spaced timestamps
+- [ ] After pushing 10 samples, `getBufferContents` returns exactly 10 values in insertion order
+- [ ] After pushing 300 samples into a size-256 buffer, `getBufferContents` returns exactly 256 values, oldest discarded
+- [ ] `computeSamplingRate` returns ~30 Hz given 30 timestamps spaced 1/30s apart
+- [ ] `node --test tests/unit.test.js` passes all buffer tests
 
 **Complexity:** Low
 
@@ -117,17 +151,17 @@
 
 ## Task 6: Implement frame capture loop using requestVideoFrameCallback
 
-**Context:** Frames must be captured in sync with actual video frame delivery. Per ADR-004, `requestVideoFrameCallback` is preferred with `requestAnimationFrame` as fallback. Each frame pushes a green channel sample into the buffer.
+**Context:** Frames must be captured in sync with actual video frame delivery. Per ADR-004, `requestVideoFrameCallback` is preferred with `requestAnimationFrame` as fallback. Each frame pushes a green channel sample into the buffer. Requires DOM/video — stays in `index.html`.
 
 **Depends on:** Task 4, Task 5
 
 **Changes:**
-- `index.html` `<script>`: Add `function onFrame(now, metadata)` (rVFC signature) that calls `extractGreenFromROI`, calls `pushSample` with the green value and `metadata.mediaTime` (or `performance.now()` for rAF fallback), and re-registers the callback. Add `function startCapture(video)` that checks for rVFC support and registers accordingly. Call `startCapture` after camera starts in Task 2's flow.
+- `index.html` `<script>`: Add `function onFrame(now, metadata)` that calls `extractGreenFromROI`, calls `pushSample(signalBuffer, greenValue, metadata?.mediaTime ?? now / 1000)`, and re-registers the callback. Add `function startCapture(video)` that checks `'requestVideoFrameCallback' in HTMLVideoElement.prototype` and registers accordingly. Call `startCapture(video)` after camera starts.
 
 **Acceptance Criteria:**
-- [ ] After starting the camera and waiting 3 seconds, `signalBuffer.count` is > 0 and increasing
-- [ ] In Chrome, `requestVideoFrameCallback` is used (verified by logging or breakpoint)
-- [ ] The frame loop continues running without stopping or throwing errors
+- [ ] After starting the camera and waiting 3 seconds, `signalBuffer.count` is > 0 and increasing (verified via browser console)
+- [ ] In Chrome, `requestVideoFrameCallback` is used (verified by temporary console.log)
+- [ ] The frame loop continues indefinitely without errors
 
 **Complexity:** Low
 
@@ -135,21 +169,24 @@
 
 ## Task 7: Implement signal preprocessing (detrend, zero-mean, smooth)
 
-**Context:** Raw green channel values contain slow drift (lighting changes) and high-frequency noise. The preprocessing pipeline (per design doc) removes these before FFT: detrend via rolling mean subtraction, zero-mean centering, and 5-sample moving average smoothing.
+**Context:** Raw green channel values contain slow drift and high-frequency noise. The preprocessing pipeline removes these before FFT. Parameters are passed explicitly (not read from CONFIG) for testability. Pure function — lives in `signal.js`.
 
-**Depends on:** Task 5 (needs buffer data)
+**Depends on:** Task 5
 
 **Changes:**
-- `index.html` `<script>`: Add `function preprocessSignal(values)` that:
-  1. Detrends: for each sample, subtracts the mean of the surrounding `CONFIG.DETREND_WINDOW` samples (handles edges by shrinking the window)
-  2. Zero-means: subtracts the overall mean of the detrended signal
-  3. Smooths: applies a `CONFIG.SMOOTH_WINDOW`-sample moving average
-  Returns a new `Float64Array` of processed values.
+- `signal.js`: Add and export `export function preprocessSignal(values, detrendWindow, smoothWindow)` that:
+  1. Detrends: for each sample, subtracts the mean of the surrounding `detrendWindow` samples (shrinks window at edges)
+  2. Zero-means: subtracts overall mean of the detrended array
+  3. Smooths: applies `smoothWindow`-sample moving average (shrinks window at edges)
+  Returns a new `Float64Array`.
+- `index.html` `<script>`: Update import. Called in `updateBPM()` (Task 10) as `preprocessSignal(values, CONFIG.DETREND_WINDOW, CONFIG.SMOOTH_WINDOW)`.
+- `tests/unit.test.js`: Add tests for `preprocessSignal`.
 
 **Acceptance Criteria:**
-- [ ] Given a constant input array (all same value), output is all zeros (detrend + zero-mean eliminates DC)
-- [ ] Given a sine wave input, output retains the sine wave shape (not flattened)
+- [ ] Given a constant input array, output is all zeros
+- [ ] Given a 1 Hz sine wave sampled at 30 Hz, output retains recognizable oscillations
 - [ ] Output length equals input length
+- [ ] `node --test tests/unit.test.js` passes all preprocessing tests
 
 **Complexity:** Medium
 
@@ -157,17 +194,22 @@
 
 ## Task 8: Implement vanilla JS FFT
 
-**Context:** Per ADR-006, FFT is implemented in vanilla JS. The Cooley-Tukey radix-2 DIT algorithm is used since the buffer size (256) is a power of 2. This is the core frequency analysis step.
+**Context:** Per ADR-006, FFT is implemented in vanilla JS. Cooley-Tukey radix-2 DIT algorithm, since 256 is a power of 2. Pure computation — lives in `signal.js`.
 
-**Depends on:** Task 1 (uses CONFIG.BUFFER_SIZE)
+**Depends on:** Task 1
 
 **Changes:**
-- `index.html` `<script>`: Add `function fft(real, imag)` that performs an in-place Cooley-Tukey radix-2 FFT on the `real` and `imag` arrays (both length must be power of 2). Add `function computeMagnitude(real, imag)` that returns an array of magnitudes (`sqrt(re² + im²)`) for the first half of the spectrum (up to Nyquist).
+- `signal.js`: Add and export:
+  - `export function fft(real, imag)` — in-place Cooley-Tukey radix-2 DIT FFT; arrays must be same power-of-2 length
+  - `export function computeMagnitude(real, imag)` — returns `Float64Array` of length `N/2` with `sqrt(re² + im²)` per bin
+- `index.html` `<script>`: Update import.
+- `tests/unit.test.js`: Add tests for `fft` and `computeMagnitude`.
 
 **Acceptance Criteria:**
-- [ ] FFT of a buffer containing a pure sine wave at 1.0 Hz (given known sampling rate) produces a dominant peak at the 1.0 Hz bin
-- [ ] FFT of an all-zero input returns all-zero magnitudes
-- [ ] `computeMagnitude` returns an array of length `N/2`
+- [ ] FFT of 256 samples of a 1.0 Hz sine wave at 30 Hz sampling rate has its max-magnitude bin at the 1.0 Hz frequency (±1 bin)
+- [ ] FFT of all-zero input returns all-zero magnitudes
+- [ ] `computeMagnitude` returns a `Float64Array` of length `N/2`
+- [ ] `node --test tests/unit.test.js` passes all FFT tests
 
 **Complexity:** Medium
 
@@ -175,21 +217,24 @@
 
 ## Task 9: Implement peak search in physiological band
 
-**Context:** After FFT, the dominant frequency peak must be found within 0.75–3.0 Hz (45–180 BPM). This converts the frequency to BPM. Also computes peak prominence for quality gating (Task 11).
+**Context:** After FFT, the dominant frequency peak is found within 0.75–3.0 Hz (45–180 BPM). Prominence is computed for quality gating (Task 11). Parameters passed explicitly — pure function in `signal.js`.
 
-**Depends on:** Task 8, Task 5 (needs sampling rate)
+**Depends on:** Task 8
 
 **Changes:**
-- `index.html` `<script>`: Add `function findDominantPeak(magnitudes, samplingRate, bufferSize)` that:
+- `signal.js`: Add and export `export function findDominantPeak(magnitudes, samplingRate, bufferSize, freqMin, freqMax)` that:
   1. Computes frequency resolution: `samplingRate / bufferSize`
-  2. Finds the bin range corresponding to `CONFIG.FREQ_MIN` – `CONFIG.FREQ_MAX`
-  3. Finds the bin with the maximum magnitude in that range
-  4. Returns `{ frequencyHz, bpm, prominence }` where `bpm = frequencyHz * 60` and `prominence = peakMagnitude / meanMagnitude` (mean of magnitudes in the band)
+  2. Determines bin range for `[freqMin, freqMax]`
+  3. Finds the bin with maximum magnitude in that range
+  4. Returns `{ frequencyHz, bpm: frequencyHz * 60, prominence: peakMagnitude / meanBandMagnitude }`
+- `index.html` `<script>`: Update import. Called in `updateBPM()` (Task 10) as `findDominantPeak(magnitudes, samplingRate, CONFIG.BUFFER_SIZE, CONFIG.FREQ_MIN, CONFIG.FREQ_MAX)`.
+- `tests/unit.test.js`: Add tests for `findDominantPeak`.
 
 **Acceptance Criteria:**
-- [ ] Given magnitudes with a clear peak at the bin for 1.2 Hz, returns `bpm` ≈ 72
-- [ ] Returns a frequency within [0.75, 3.0] Hz regardless of where the global maximum lies
-- [ ] `prominence` is > 1.0 when there is a clear peak, and close to 1.0 when magnitudes are flat
+- [ ] Given magnitudes with a clear spike at the 1.2 Hz bin (30 Hz sampling, 256 buffer), returns `bpm` in [70, 74]
+- [ ] Returns `frequencyHz` within [freqMin, freqMax] regardless of where the global max lies
+- [ ] `prominence` > 2.0 for a sharp peak, ≈ 1.0 for flat magnitudes
+- [ ] `node --test tests/unit.test.js` passes all peak search tests
 
 **Complexity:** Low
 
@@ -197,17 +242,26 @@
 
 ## Task 10: Wire up BPM estimation on a 2-second update interval
 
-**Context:** All signal processing components (Tasks 7–9) are now ready. This task connects them: every ~2 seconds, pull the buffer contents, preprocess, run FFT, find the peak, and update the BPM value.
+**Context:** All signal processing components (Tasks 5–9) are ready. This task orchestrates them in `index.html`: every ~2 seconds, pull the buffer, preprocess, FFT, find peak, store result. Reads CONFIG and calls `signal.js` functions with CONFIG values.
 
 **Depends on:** Task 6, Task 7, Task 8, Task 9
 
 **Changes:**
-- `index.html` `<script>`: Add state variables `let currentBPM = null; let signalQuality = 'calibrating';`. Add `function updateBPM()` that: checks if buffer has enough samples (at least `CONFIG.BUFFER_SIZE`), calls `getBufferContents`, `computeSamplingRate`, `preprocessSignal`, runs `fft`, calls `findDominantPeak`, stores result in `currentBPM`. Add `setInterval(updateBPM, CONFIG.UPDATE_INTERVAL_MS)`.
+- `index.html` `<script>`: Add state: `let currentBPM = null; let signalQuality = 'calibrating'; let lastProcessed = null;`. Add `function updateBPM()` that:
+  1. Returns early if `signalBuffer.count < CONFIG.BUFFER_SIZE`
+  2. `getBufferContents(signalBuffer)` → `{ values, timestamps }`
+  3. `computeSamplingRate(signalBuffer)` → `samplingRate`
+  4. `preprocessSignal(values, CONFIG.DETREND_WINDOW, CONFIG.SMOOTH_WINDOW)` → `processed`
+  5. `fft(Float64Array.from(processed), new Float64Array(processed.length))` (copy to avoid mutating)
+  6. `computeMagnitude(real, imag)` → `magnitudes`
+  7. `findDominantPeak(magnitudes, samplingRate, CONFIG.BUFFER_SIZE, CONFIG.FREQ_MIN, CONFIG.FREQ_MAX)` → `{ bpm, prominence }`
+  8. Store `currentBPM = bpm; lastProcessed = processed;`
+  Add `setInterval(updateBPM, CONFIG.UPDATE_INTERVAL_MS)`.
 
 **Acceptance Criteria:**
-- [ ] After the buffer fills (~8.5s), `currentBPM` becomes a non-null number between 45 and 180
-- [ ] `currentBPM` updates approximately every 2 seconds (not every frame)
-- [ ] Before the buffer is full, `currentBPM` remains null (calibrating state)
+- [ ] After buffer fills (~8.5s with face in ROI), `currentBPM` is a number in [45, 180] (browser console)
+- [ ] `currentBPM` changes at most once per ~2 seconds
+- [ ] Before buffer is full, `currentBPM` remains null
 
 **Complexity:** Low
 
@@ -215,17 +269,24 @@
 
 ## Task 11: Implement signal quality gating
 
-**Context:** Per PRD, readings are marked `Unstable` when signal variance is out of range or FFT peak prominence is too low. This prevents displaying meaningless BPM values.
+**Context:** Per PRD, readings are marked Unstable when variance is out of range or peak prominence is too low. `computeVariance` is pure — lives in `signal.js`. The gating logic that reads CONFIG thresholds lives in `updateBPM()` in `index.html`.
 
 **Depends on:** Task 10
 
 **Changes:**
-- `index.html` `<script>`: Modify `updateBPM()` to: compute variance of the preprocessed signal, check `variance < CONFIG.MIN_VARIANCE` or `variance > CONFIG.MAX_VARIANCE` or `prominence < CONFIG.MIN_PEAK_PROMINENCE`. Set `signalQuality = 'stable'` or `'unstable'` accordingly. When unstable, set `currentBPM = null`. Add helper `function computeVariance(values)`.
+- `signal.js`: Add and export `export function computeVariance(values)` — returns the population variance of a `Float64Array`.
+- `index.html` `<script>`: Update import. In `updateBPM()`, after step 8:
+  - `const variance = computeVariance(processed);`
+  - If `variance < CONFIG.MIN_VARIANCE || variance > CONFIG.MAX_VARIANCE || prominence < CONFIG.MIN_PEAK_PROMINENCE`: set `signalQuality = 'unstable'; currentBPM = null;`
+  - Else: set `signalQuality = 'stable';`
+- `tests/unit.test.js`: Add tests for `computeVariance`.
 
 **Acceptance Criteria:**
-- [ ] When the camera is covered (very low variance), `signalQuality` is `'unstable'`
-- [ ] When a face is properly positioned and still, `signalQuality` is `'stable'`
-- [ ] When `signalQuality` is `'unstable'`, `currentBPM` is null
+- [ ] `computeVariance` of a constant array returns 0
+- [ ] `computeVariance` of `[1, -1, 1, -1, ...]` returns 1.0
+- [ ] When camera is covered, `signalQuality` is `'unstable'` (browser console)
+- [ ] When face is properly positioned and still, `signalQuality` is `'stable'`
+- [ ] `node --test tests/unit.test.js` passes all variance tests
 
 **Complexity:** Low
 
@@ -233,22 +294,22 @@
 
 ## Task 12: Implement BPM display and status UI updates
 
-**Context:** The user-facing display must show the current BPM (or `---`), the calibration/stable/unstable state, and the usage hint. This wires the computed state to the DOM.
+**Context:** Wires computed state to the DOM. Shows BPM / `---` / `Calibrating...` and the Stable/Unstable indicator. All DOM access — stays in `index.html`.
 
 **Depends on:** Task 10, Task 11
 
 **Changes:**
 - `index.html` `<script>`: Add `function updateUI()` that:
-  - If `signalBuffer.count < CONFIG.BUFFER_SIZE`: show `Calibrating...` for BPM, hide status
-  - If `signalQuality === 'unstable'`: show `---` for BPM, show `Unstable` in red
-  - If `signalQuality === 'stable'`: show `currentBPM` rounded to nearest integer, show `Stable` in green
+  - If `signalBuffer.count < CONFIG.BUFFER_SIZE`: `bpm.textContent = 'Calibrating...'`, hide status
+  - Else if `signalQuality === 'unstable'`: `bpm.textContent = '---'`, `status.textContent = 'Unstable'` in red
+  - Else: `bpm.textContent = Math.round(currentBPM)`, `status.textContent = 'Stable'` in green
   Call `updateUI()` at the end of `updateBPM()`.
-- `index.html` CSS: Style BPM display (large font), status indicator (color-coded), hint text (muted)
+- `index.html` CSS: Style `#bpm` (≥48px font), `#status` (color-coded), `#hint` (muted, smaller)
 
 **Acceptance Criteria:**
-- [ ] On page load (after camera starts), BPM area shows `Calibrating...`
-- [ ] After buffer fills with face in ROI, BPM area shows a number (45–180) and status shows `Stable` in green
-- [ ] When face is removed from ROI, BPM shows `---` and status shows `Unstable` in red
+- [ ] On page load, BPM area shows `Calibrating...`
+- [ ] After buffer fills with face in ROI, BPM shows an integer in [45, 180] and status shows `Stable` in green
+- [ ] When face is removed, BPM shows `---` and status shows `Unstable` in red
 
 **Complexity:** Low
 
@@ -256,22 +317,22 @@
 
 ## Task 13: Implement rolling waveform chart
 
-**Context:** Per PRD, a rolling waveform of the green channel signal helps the user see their pulse visually and judge signal quality. Drawn on a dedicated canvas using Canvas 2D API (per ADR-002).
+**Context:** Per PRD, a rolling waveform of the preprocessed signal helps the user see their pulse. Drawn on a `<canvas>` via Canvas 2D API (per ADR-002). Requires DOM — stays in `index.html`.
 
-**Depends on:** Task 5, Task 7
+**Depends on:** Task 10
 
 **Changes:**
 - `index.html` `<script>`: Add `function drawWaveform(canvas, values)` that:
   - Clears the canvas
-  - Draws a horizontal zero line
-  - Maps the preprocessed signal values to canvas coordinates (x = sample index scaled to canvas width, y = value scaled to canvas height with auto-ranging)
-  - Draws the signal as a continuous green line
-  Call `drawWaveform` at the end of `updateBPM()` with the preprocessed signal.
-- `index.html` CSS: Style waveform canvas with dark background, fixed height
+  - Draws a horizontal center line (zero reference)
+  - Auto-ranges y-axis to `max(abs(values))` (minimum 1 to avoid division by zero)
+  - Maps sample index → x, value → y, draws a continuous green polyline
+  Call `drawWaveform(waveformCanvas, lastProcessed)` at the end of `updateBPM()` when `lastProcessed` is non-null.
+- `index.html` CSS: Style `#waveform` with dark background, fixed height (~120px)
 
 **Acceptance Criteria:**
-- [ ] A green line waveform is visible on the waveform canvas after the buffer starts filling
-- [ ] The waveform updates every ~2 seconds (in sync with BPM updates)
+- [ ] A green line waveform is visible on the waveform canvas after the buffer fills
+- [ ] The waveform updates every ~2 seconds (in sync with `updateBPM`)
 - [ ] The waveform shows oscillations when a face is present (not a flat line)
 
 **Complexity:** Low
@@ -280,24 +341,23 @@
 
 ## Task 14: Style the complete UI layout
 
-**Context:** All functional pieces are in place. This task applies the final layout (per design doc's UI Layout section) and ensures a clean, usable appearance.
+**Context:** All functional pieces are in place. Applies the final layout per the design doc's wireframe and ensures a clean, usable appearance.
 
 **Depends on:** Task 12, Task 13
 
 **Changes:**
-- `index.html` CSS: Apply layout:
-  - Centered container, max-width ~720px
-  - Video + ROI overlay at top
+- `index.html` CSS: Apply final layout:
+  - Centered container, max-width 720px, dark background (`#111`), light text
+  - Video + ROI overlay at top, full container width
   - BPM and status on a single row below video
-  - Waveform canvas below BPM row
-  - Hint text at the bottom
-  - Dark theme (dark background, light text) for better contrast with green waveform
-  - Responsive: video and waveform scale to container width
+  - Waveform canvas below BPM row, full container width
+  - Hint text at bottom, muted color
+  - Responsive: `width: 100%` on video and canvases
 
 **Acceptance Criteria:**
-- [ ] Layout matches the design doc's UI Layout wireframe (video top, BPM + status middle, waveform below, hint at bottom)
-- [ ] All elements are visible without scrolling on a 1280×720 viewport
-- [ ] Text is legible and BPM value is prominently sized (≥48px font)
+- [ ] Layout matches the design doc's wireframe (video top, BPM + status middle, waveform below, hint bottom)
+- [ ] All elements visible without scrolling on a 1280×720 viewport
+- [ ] BPM value is ≥48px font and legible against dark background
 
 **Complexity:** Low
 
@@ -305,7 +365,7 @@
 
 ### Milestone 1: Live Video with ROI Overlay
 
-**Completes:** Webcam video streaming with a visible forehead alignment guide
+**Completes:** Webcam video streaming with a visible forehead alignment guide and project scaffolding
 
 **Tasks:** 1 through 3
 
@@ -313,32 +373,36 @@
 1. Open `index.html` in Chrome
 2. Grant webcam permission
 3. Verify: live video is visible with a green rectangle overlay in the upper-center area
+4. Run `node --test tests/unit.test.js` → exits 0
 
 **Caveats:** No signal processing yet. BPM display is placeholder only.
 
 **Regression Tests:**
 - [ ] Webcam video is visible after granting permission
 - [ ] ROI overlay rectangle is visible and correctly positioned
+- [ ] `node --test tests/unit.test.js` exits 0
 
 ---
 
 ### Milestone 2: Signal Capture Pipeline
 
-**Completes:** Green channel extraction from video frames into a circular buffer, running continuously
+**Completes:** Green channel extraction from video frames filling a circular buffer, running continuously
 
 **Tasks:** 4 through 6
 
 **Demo:**
 1. Open `index.html` in Chrome, grant webcam permission
 2. Open browser console
-3. After 3 seconds, run: `console.log(signalBuffer.count, getBufferContents().values.slice(0, 5))`
-4. Verify: count is > 60, values are numbers between 0 and 255
+3. After 3 seconds, type: `console.log(signalBuffer.count, getBufferContents(signalBuffer).values.slice(0, 5))`
+4. Verify: count > 60, values are numbers in [0, 255]
+5. Run `node --test tests/unit.test.js` → all buffer tests pass
 
-**Caveats:** No BPM estimation or UI feedback yet. Buffer fills silently.
+**Caveats:** No BPM estimation yet. Buffer fills silently.
 
 **Regression Tests:**
 - [ ] `signalBuffer.count` increases over time while video is active
-- [ ] `getBufferContents().values` contains numbers in the [0, 255] range
+- [ ] `getBufferContents(signalBuffer).values` contains numbers in [0, 255]
+- [ ] `node --test tests/unit.test.js` passes all buffer tests
 
 ---
 
@@ -350,18 +414,20 @@
 
 **Demo:**
 1. Open `index.html` in Chrome, grant webcam permission
-2. Position forehead in ROI box, stay still, ensure good lighting
+2. Position forehead in ROI, stay still, good lighting
 3. Open browser console
-4. After ~10 seconds, run: `console.log(currentBPM, signalQuality)`
-5. Verify: `currentBPM` is a number between 45 and 180, `signalQuality` is `'stable'`
-6. Cover the camera → verify `signalQuality` changes to `'unstable'`
+4. After ~10 seconds: `console.log(currentBPM, signalQuality)`
+5. Verify: `currentBPM` is in [45, 180], `signalQuality` is `'stable'`
+6. Cover the camera → `signalQuality` becomes `'unstable'`
+7. Run `node --test tests/unit.test.js` → all tests pass
 
-**Caveats:** BPM is computed but UI display is not yet wired up (only visible via console).
+**Caveats:** BPM computed but UI not yet styled (visible via console only).
 
 **Regression Tests:**
-- [ ] `currentBPM` is non-null and in [45, 180] range when face is properly positioned
+- [ ] `node --test tests/unit.test.js` passes all tests (buffer, preprocessing, FFT, peak search, variance)
+- [ ] `currentBPM` is non-null and in [45, 180] when face is properly positioned
 - [ ] `signalQuality` is `'unstable'` when camera is covered
-- [ ] `currentBPM` is null during calibration phase (first ~8.5s)
+- [ ] `currentBPM` is null during calibration phase
 
 ---
 
@@ -372,29 +438,31 @@
 **Tasks:** 12 through 14
 
 **Demo:**
-1. Open `index.html` in Chrome
-2. Grant webcam permission → see `Calibrating...` state
-3. Position forehead in ROI box, stay still → after ~10s, see BPM number and `Stable` indicator
-4. Observe rolling green waveform showing pulse oscillations
-5. Move away from camera → see `---` and `Unstable` indicator
-6. Compare displayed BPM against a manual 15-second pulse count × 4 → verify within ±5 BPM
+1. Open `index.html` in Chrome → see `Calibrating...`
+2. Position forehead in ROI, stay still → after ~10s, see BPM and `Stable`
+3. Observe rolling green waveform with visible oscillations
+4. Move away → see `---` and `Unstable`
+5. Compare BPM to manual 15-second pulse count × 4 → verify within ±5 BPM
+6. Run `node --test tests/unit.test.js` → all tests still pass
 
-**Caveats:** Accuracy depends on controlled conditions (still, well-lit, forehead centered). CONFIG thresholds may need manual tuning.
+**Caveats:** Accuracy depends on controlled conditions. CONFIG thresholds may need empirical tuning.
 
 **Regression Tests:**
 - [ ] UI shows `Calibrating...` during buffer fill phase
-- [ ] UI shows numeric BPM and `Stable` when signal is good
-- [ ] UI shows `---` and `Unstable` when signal is poor
-- [ ] Waveform canvas renders a visible line
+- [ ] UI shows integer BPM and `Stable` in green when signal is good
+- [ ] UI shows `---` and `Unstable` in red when signal is poor
+- [ ] Waveform canvas renders a visible green line
+- [ ] `node --test tests/unit.test.js` passes all tests
 
 ---
 
 ## Verification
-- [ ] Single `index.html` file, zero external dependencies, opens directly in Chrome and Safari
-- [ ] BPM reading within ±5 BPM of manual pulse count under controlled conditions (user still, well-lit, forehead centered in ROI)
-- [ ] All three signal quality guard conditions (low variance, high variance, low prominence) correctly trigger `Unstable` state
-- [ ] All tunable values are declared in the single `CONFIG` object — no magic numbers elsewhere in the script
+- [ ] `node --test tests/unit.test.js` exits 0 with all tests passing
+- [ ] `index.html` opens directly in Chrome and Safari — zero external dependencies, no server required
+- [ ] BPM reading within ±5 BPM of manual pulse count under controlled conditions (still, well-lit, forehead centered)
+- [ ] All three quality guard conditions (low variance, high variance, low prominence) trigger `Unstable`
+- [ ] All tunable values are in `CONFIG` in `index.html` — no magic numbers in `signal.js` or tests
 
 ## Open Questions
-- Exact CONFIG threshold values (`MIN_VARIANCE`, `MAX_VARIANCE`, `MIN_PEAK_PROMINENCE`) will likely need empirical tuning during Milestone 3 testing. Initial values are educated guesses.
-- Whether `requestVideoFrameCallback` provides `metadata.mediaTime` consistently across Chrome and Safari versions; may need to fall back to `performance.now()` for timestamps.
+- Exact CONFIG threshold values (`MIN_VARIANCE`, `MAX_VARIANCE`, `MIN_PEAK_PROMINENCE`) will need empirical tuning during Milestone 3. Initial values are educated guesses.
+- Whether `requestVideoFrameCallback` `metadata.mediaTime` is consistently available across Chrome and Safari versions; may fall back to `performance.now() / 1000`.
