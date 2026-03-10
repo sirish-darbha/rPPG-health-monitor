@@ -6,8 +6,10 @@
   <title>rPPG Heart Rate Monitor</title>
 </head>
 <body>
-  <video id="video"></video>
-  <canvas id="overlay"></canvas>
+  <div id="video-container" style="position: relative; display: inline-block;">
+    <video id="video" style="display: block;"></video>
+    <canvas id="overlay" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none;"></canvas>
+  </div>
   <canvas id="capture" hidden></canvas>
   <canvas id="waveform"></canvas>
   <div id="bpm"></div>
@@ -29,10 +31,11 @@
       SMOOTH_WINDOW: 5,
       ROI_WIDTH_RATIO: 0.25,
       ROI_HEIGHT_RATIO: 0.15,
-      ROI_Y_OFFSET_RATIO: 0.15,
+      ROI_Y_OFFSET_RATIO: 0.20,
     };
 
     const video = document.getElementById('video');
+    const overlayCanvas = document.getElementById('overlay');
     const bpm = document.getElementById('bpm');
 
     async function startCamera() {
@@ -46,6 +49,28 @@
         bpm.textContent = `Camera error: ${err.message}`;
       }
     }
+
+    function drawROI(canvas, videoWidth, videoHeight) {
+      canvas.width = videoWidth;
+      canvas.height = videoHeight;
+      const ctx = canvas.getContext('2d');
+      ctx.clearRect(0, 0, videoWidth, videoHeight);
+
+      const roiW = videoWidth * CONFIG.ROI_WIDTH_RATIO;
+      const roiH = videoHeight * CONFIG.ROI_HEIGHT_RATIO;
+      const roiX = (videoWidth - roiW) / 2;
+      const roiY = videoHeight * CONFIG.ROI_Y_OFFSET_RATIO;
+
+      ctx.fillStyle = 'rgba(0, 255, 0, 0.1)';
+      ctx.fillRect(roiX, roiY, roiW, roiH);
+      ctx.strokeStyle = 'rgba(0, 255, 0, 0.8)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(roiX, roiY, roiW, roiH);
+    }
+
+    video.addEventListener('loadedmetadata', () => {
+      drawROI(overlayCanvas, video.videoWidth, video.videoHeight);
+    });
 
     startCamera();
   </script>
