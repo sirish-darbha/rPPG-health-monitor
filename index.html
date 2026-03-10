@@ -31,6 +31,23 @@
       ROI_HEIGHT_RATIO: 0.15,
       ROI_Y_OFFSET_RATIO: 0.15,
     };
+
+    const video = document.getElementById('video');
+    const bpm = document.getElementById('bpm');
+
+    async function startCamera() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+        });
+        video.srcObject = stream;
+        await video.play();
+      } catch (err) {
+        bpm.textContent = `Camera error: ${err.message}`;
+      }
+    }
+
+    startCamera();
   </script>
 </body>
 </html>
