@@ -5,6 +5,31 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>rPPG Heart Rate Monitor</title>
   <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #111;
+      color: #eee;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      display: flex;
+      justify-content: center;
+      padding-top: 16px;
+    }
+    #app {
+      max-width: 720px;
+      width: 100%;
+    }
+    #video-container {
+      width: 100%;
+    }
+    #video {
+      width: 100%;
+    }
+    #bpm-row {
+      display: flex;
+      align-items: baseline;
+      gap: 16px;
+      padding: 12px 0;
+    }
     #bpm {
       font-size: 48px;
       font-weight: bold;
@@ -14,27 +39,32 @@
       font-size: 18px;
       font-weight: bold;
     }
-    #hint {
-      color: #999;
-      font-size: 14px;
-    }
     #waveform {
       background: #1a1a1a;
       height: 120px;
-      width: 640px;
+      width: 100%;
+    }
+    #hint {
+      color: #666;
+      font-size: 14px;
+      padding: 8px 0;
     }
   </style>
 </head>
 <body>
-  <div id="video-container" style="position: relative; display: inline-block;">
-    <video id="video" style="display: block;"></video>
-    <canvas id="overlay" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none;"></canvas>
+  <div id="app">
+    <div id="video-container" style="position: relative;">
+      <video id="video"></video>
+      <canvas id="overlay" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none;"></canvas>
+    </div>
+    <canvas id="capture" hidden></canvas>
+    <div id="bpm-row">
+      <div id="bpm"></div>
+      <span id="status"></span>
+    </div>
+    <canvas id="waveform"></canvas>
+    <p id="hint"></p>
   </div>
-  <canvas id="capture" hidden></canvas>
-  <canvas id="waveform"></canvas>
-  <div id="bpm"></div>
-  <span id="status"></span>
-  <p id="hint"></p>
 
   <script type="module">
     import { createBuffer, pushSample, getBufferContents, computeSamplingRate, preprocessSignal, fft, computeMagnitude, findDominantPeak, computeVariance } from './signal.js';
@@ -293,6 +323,8 @@
 
     video.addEventListener('loadedmetadata', () => {
       drawROI(overlayCanvas, video.videoWidth, video.videoHeight);
+      waveformCanvas.width = video.videoWidth;
+      waveformCanvas.height = 120;
     });
 
     async function init() {
