@@ -380,6 +380,47 @@ hr_poc/
 
 ---
 
+## Task 16: Apply Hann window before FFT to reduce spectral leakage
+
+**Context:** The raw signal buffer rarely contains an exact integer number of pulse cycles. When fed directly into the FFT, the sharp discontinuity at the buffer edges causes spectral leakage — energy from the true peak smears into neighboring frequency bins. This makes nearby bins appear artificially strong, causing BPM estimates to jump between bins (e.g., 50 ↔ 70). A Hann window tapers the signal to zero at both edges, eliminating the discontinuity and producing cleaner frequency peaks.
+
+**Depends on:** Task 10
+
+**Changes:**
+- `signal.js`: Add and export `export function applyHannWindow(values)` — multiplies each sample by `0.5 * (1 - cos(2π * i / (N-1)))`, returns a new `Float64Array`.
+- `index.html` `<script>`: Update import. In `updateBPM()`, apply the Hann window to the preprocessed signal before copying into the FFT input arrays.
+- `tests/unit.test.js`: Add tests for `applyHannWindow`.
+
+**Acceptance Criteria:**
+- [ ] First and last samples of the windowed output are ~0 (tapered to zero at edges)
+- [ ] Middle samples retain most of their amplitude
+- [ ] Output length equals input length
+- [ ] BPM estimates are more stable (less bin-hopping) when tested in browser
+- [ ] `node --test tests/unit.test.js` passes all window tests
+
+**Complexity:** Low
+
+---
+
+## Task 17: Add temporal smoothing to BPM estimates
+
+**Context:** Even with windowing, individual BPM estimates can vary between updates due to noise, minor motion, or breathing. Real heart rate changes slowly (a few BPM over seconds), so averaging consecutive estimates rejects outlier jumps and produces a more stable reading. An exponential moving average (EMA) is the simplest approach — it weights recent estimates more heavily while smoothing out spikes.
+
+**Depends on:** Task 10
+
+**Changes:**
+- `index.html` `<script>`: Add a CONFIG value `BPM_SMOOTHING_FACTOR: 0.3` (controls how much weight the new estimate gets; lower = smoother, higher = more responsive). In `updateBPM()`, after computing `estimatedBPM`, apply EMA: if `currentBPM` is null, set it directly; otherwise `currentBPM = CONFIG.BPM_SMOOTHING_FACTOR * estimatedBPM + (1 - CONFIG.BPM_SMOOTHING_FACTOR) * currentBPM`.
+
+**Acceptance Criteria:**
+- [ ] `CONFIG` object contains `BPM_SMOOTHING_FACTOR` key
+- [ ] BPM display changes gradually rather than jumping between distant values
+- [ ] First valid BPM estimate is used directly (no smoothing applied to the first reading)
+- [ ] Adjusting `BPM_SMOOTHING_FACTOR` changes responsiveness (verified manually)
+
+**Complexity:** Trivial
+
+---
+
 ### Milestone 1: Live Video with ROI Overlay
 
 **Completes:** Webcam video streaming with a visible forehead alignment guide and project scaffolding
