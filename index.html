@@ -18,6 +18,11 @@
       color: #999;
       font-size: 14px;
     }
+    #waveform {
+      background: #1a1a1a;
+      height: 120px;
+      width: 640px;
+    }
   </style>
 </head>
 <body>
@@ -57,6 +62,7 @@
     const bpmEl = document.getElementById('bpm');
     const statusEl = document.getElementById('status');
     const hintEl = document.getElementById('hint');
+    const waveformCanvas = document.getElementById('waveform');
 
     async function startCamera() {
       try {
@@ -220,6 +226,43 @@
 
     }
 
+    // Draw the preprocessed signal as a rolling green polyline on the waveform canvas.
+    // Auto-ranges the y-axis to the maximum absolute value in the signal so the
+    // waveform fills the canvas height regardless of signal amplitude.
+    function drawWaveform(canvas, values) {
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width;
+      const h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+
+      // Draw horizontal center line (zero reference)
+      ctx.strokeStyle = '#333';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, h / 2);
+      ctx.lineTo(w, h / 2);
+      ctx.stroke();
+
+      // Auto-range: scale y-axis to the largest absolute value (minimum 1 to avoid division by zero)
+      let maxAbs = 1;
+      for (let i = 0; i < values.length; i++) {
+        const abs = Math.abs(values[i]);
+        if (abs > maxAbs) maxAbs = abs;
+      }
+
+      // Draw the signal as a continuous green polyline
+      ctx.strokeStyle = '#00ff00';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (let i = 0; i < values.length; i++) {
+        const x = (i / (values.length - 1)) * w;
+        const y = h / 2 - (values[i] / maxAbs) * (h / 2 - 4); // 4px padding
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+
     // Update the DOM to reflect current BPM and signal quality state.
     function updateUI() {
       if (signalBuffer.count < CONFIG.BUFFER_SIZE) {
@@ -239,7 +282,11 @@
       }
     }
 
-    setInterval(() => { updateBPM(); updateUI(); }, CONFIG.UPDATE_INTERVAL_MS);
+    setInterval(() => {
+      updateBPM();
+      updateUI();
+      if (lastProcessed) drawWaveform(waveformCanvas, lastProcessed);
+    }, CONFIG.UPDATE_INTERVAL_MS);
 
     // Show calibrating state immediately on load
     updateUI();
