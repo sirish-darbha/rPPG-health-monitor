@@ -124,6 +124,73 @@
       }
     }
 
+    // --- BPM estimation state ---
+    let currentBPM = null;         // latest heart rate estimate, or null during calibration
+    let lastProcessed = null;      // most recent preprocessed signal (for waveform display)
+
+    // Core heart rate estimation pipeline.
+    // Called every UPDATE_INTERVAL_MS (default 2 seconds) via setInterval.
+    //
+    // The pipeline has 5 stages:
+    //
+    // 1. EXTRACT: Pull the last BUFFER_SIZE green channel samples from the
+    //    circular buffer. These are raw brightness values from the forehead ROI,
+    //    collected at ~30 fps by onFrame(). We also compute the actual sampling
+    //    rate from timestamps, since webcam frame rate can vary.
+    //
+    // 2. PREPROCESS: Clean the raw signal — remove slow brightness drift
+    //    (from lighting changes or head movement), center around zero, and
+    //    smooth out high-frequency camera noise. What remains is the subtle
+    //    pulse-driven color oscillation we want to measure.
+    //
+    // 3. FFT: Convert the cleaned time-domain signal into frequency domain.
+    //    This tells us which frequencies (oscillation speeds) are present and
+    //    how strong each one is. The heart rate shows up as a peak at the
+    //    corresponding frequency (e.g., 72 BPM = 1.2 Hz).
+    //
+    // 4. MAGNITUDE: Compute the strength (magnitude) of each frequency bin
+    //    from the complex FFT output. We only need the first half of bins
+    //    since the second half mirrors the first for real-valued signals.
+    //
+    // 5. PEAK SEARCH: Find the strongest frequency within the physiological
+    //    heart rate range (0.75–3.0 Hz = 45–180 BPM). Convert that frequency
+    //    to BPM. Also compute "prominence" — how much the peak stands out
+    //    from the noise floor.
+    //
+    function updateBPM() {
+      // Wait until we have a full buffer of samples before attempting estimation.
+      // At ~30 fps with BUFFER_SIZE=256, this takes about 8.5 seconds.
+      if (signalBuffer.count < CONFIG.BUFFER_SIZE) return;
+
+      // Stage 1: Extract buffered samples and compute actual sampling rate
+      const { values } = getBufferContents(signalBuffer);
+      const samplingRate = computeSamplingRate(signalBuffer);
+
+      // Stage 2: Preprocess — detrend, zero-mean, smooth
+      const processed = preprocessSignal(values, CONFIG.DETREND_WINDOW, CONFIG.SMOOTH_WINDOW);
+
+      // Stage 3: FFT — convert to frequency domain
+      // We copy into new arrays because fft() modifies them in-place,
+      // and we want to keep the preprocessed signal intact for waveform display.
+      const real = Float64Array.from(processed);
+      const imag = new Float64Array(processed.length);
+      fft(real, imag);
+
+      // Stage 4: Compute magnitude of each frequency bin
+      const magnitudes = computeMagnitude(real, imag);
+
+      // Stage 5: Find dominant peak in the heart rate frequency band
+      const { bpm: estimatedBPM } = findDominantPeak(
+        magnitudes, samplingRate, CONFIG.BUFFER_SIZE, CONFIG.FREQ_MIN, CONFIG.FREQ_MAX
+      );
+
+      currentBPM = estimatedBPM;
+      lastProcessed = processed;
+      window._debug = { currentBPM }; // debug
+    }
+
+    setInterval(updateBPM, CONFIG.UPDATE_INTERVAL_MS);
+
     video.addEventListener('loadedmetadata', () => {
       drawROI(overlayCanvas, video.videoWidth, video.videoHeight);
     });
