@@ -4,6 +4,21 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>rPPG Heart Rate Monitor</title>
+  <style>
+    #bpm {
+      font-size: 48px;
+      font-weight: bold;
+      font-family: monospace;
+    }
+    #status {
+      font-size: 18px;
+      font-weight: bold;
+    }
+    #hint {
+      color: #999;
+      font-size: 14px;
+    }
+  </style>
 </head>
 <body>
   <div id="video-container" style="position: relative; display: inline-block;">
@@ -39,7 +54,9 @@
     const video = document.getElementById('video');
     const overlayCanvas = document.getElementById('overlay');
     const captureCanvas = document.getElementById('capture');
-    const bpm = document.getElementById('bpm');
+    const bpmEl = document.getElementById('bpm');
+    const statusEl = document.getElementById('status');
+    const hintEl = document.getElementById('hint');
 
     async function startCamera() {
       try {
@@ -49,7 +66,7 @@
         video.srcObject = stream;
         await video.play();
       } catch (err) {
-        bpm.textContent = `Camera error: ${err.message}`;
+        bpmEl.textContent = `Camera error: ${err.message}`;
       }
     }
 
@@ -200,10 +217,32 @@
       }
 
       lastProcessed = processed;
-      window._debug = { currentBPM, signalQuality, variance, prominence }; // debug
+
     }
 
-    setInterval(updateBPM, CONFIG.UPDATE_INTERVAL_MS);
+    // Update the DOM to reflect current BPM and signal quality state.
+    function updateUI() {
+      if (signalBuffer.count < CONFIG.BUFFER_SIZE) {
+        bpmEl.textContent = 'Calibrating...';
+        statusEl.textContent = '';
+        hintEl.textContent = 'Position your forehead in the green box and stay still.';
+      } else if (signalQuality === 'unstable') {
+        bpmEl.textContent = '---';
+        statusEl.textContent = 'Unstable';
+        statusEl.style.color = 'red';
+        hintEl.textContent = 'Signal too noisy. Stay still in good lighting.';
+      } else {
+        bpmEl.textContent = Math.round(currentBPM);
+        statusEl.textContent = 'Stable';
+        statusEl.style.color = 'green';
+        hintEl.textContent = '';
+      }
+    }
+
+    setInterval(() => { updateBPM(); updateUI(); }, CONFIG.UPDATE_INTERVAL_MS);
+
+    // Show calibrating state immediately on load
+    updateUI();
 
     video.addEventListener('loadedmetadata', () => {
       drawROI(overlayCanvas, video.videoWidth, video.videoHeight);
