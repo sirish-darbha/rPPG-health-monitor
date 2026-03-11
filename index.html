@@ -17,7 +17,7 @@
   <p id="hint"></p>
 
   <script type="module">
-    import { createBuffer, pushSample, getBufferContents, computeSamplingRate, preprocessSignal, fft, computeMagnitude, findDominantPeak } from './signal.js';
+    import { createBuffer, pushSample, getBufferContents, computeSamplingRate, preprocessSignal, fft, computeMagnitude, findDominantPeak, computeVariance } from './signal.js';
 
     const CONFIG = {
       BUFFER_SIZE: 256,
@@ -126,6 +126,7 @@
 
     // --- BPM estimation state ---
     let currentBPM = null;         // latest heart rate estimate, or null during calibration
+    let signalQuality = 'calibrating'; // 'calibrating' | 'stable' | 'unstable'
     let lastProcessed = null;      // most recent preprocessed signal (for waveform display)
 
     // Core heart rate estimation pipeline.
@@ -180,13 +181,26 @@
       const magnitudes = computeMagnitude(real, imag);
 
       // Stage 5: Find dominant peak in the heart rate frequency band
-      const { bpm: estimatedBPM } = findDominantPeak(
+      const { bpm: estimatedBPM, prominence } = findDominantPeak(
         magnitudes, samplingRate, CONFIG.BUFFER_SIZE, CONFIG.FREQ_MIN, CONFIG.FREQ_MAX
       );
 
-      currentBPM = estimatedBPM;
+      // Stage 6: Quality gating — check if the signal looks like a real pulse.
+      // Three conditions mark the reading as unreliable:
+      //   - Variance too low: signal is flat (camera covered, no face)
+      //   - Variance too high: signal is wild (excessive motion or lighting)
+      //   - Prominence too low: no clear peak in the HR band (noisy spectrum)
+      const variance = computeVariance(processed);
+      if (variance < CONFIG.MIN_VARIANCE || variance > CONFIG.MAX_VARIANCE || prominence < CONFIG.MIN_PEAK_PROMINENCE) {
+        signalQuality = 'unstable';
+        currentBPM = null;
+      } else {
+        signalQuality = 'stable';
+        currentBPM = estimatedBPM;
+      }
+
       lastProcessed = processed;
-      window._debug = { currentBPM }; // debug
+      window._debug = { currentBPM, signalQuality, variance, prominence }; // debug
     }
 
     setInterval(updateBPM, CONFIG.UPDATE_INTERVAL_MS);

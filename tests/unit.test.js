@@ -9,6 +9,7 @@ import {
   fft,
   computeMagnitude,
   findDominantPeak,
+  computeVariance,
 } from '../signal.js';
 
 // --- Buffer tests ---
@@ -264,4 +265,71 @@ test('findDominantPeak handles two equal-strength peaks', () => {
     `Expected bpm in [45,180], got ${dualResult.bpm}`);
   assert.ok(dualResult.prominence < singleResult.prominence,
     `Expected dual-peak prominence (${dualResult.prominence}) < single-peak (${singleResult.prominence})`);
+});
+
+// --- Variance tests ---
+
+// All values identical — zero spread from the mean, so variance must be 0.
+// Pass: returns exactly 0.
+test('computeVariance of constant array returns 0', () => {
+  const values = new Float64Array(64).fill(42);
+  assert.equal(computeVariance(values), 0);
+});
+
+// Alternating [1, -1, 1, -1, ...] has mean 0. Each value is distance 1
+// from the mean, so variance = mean of squared distances = 1.0.
+// Pass: returns exactly 1.0.
+test('computeVariance of [1,-1,1,-1,...] returns 1.0', () => {
+  const values = new Float64Array(64);
+  for (let i = 0; i < 64; i++) values[i] = i % 2 === 0 ? 1 : -1;
+  assert.ok(Math.abs(computeVariance(values) - 1.0) < 1e-10,
+    `Expected 1.0, got ${computeVariance(values)}`);
+});
+
+// Empty array edge case — no data means no spread.
+// Pass: returns 0.
+test('computeVariance of empty array returns 0', () => {
+  assert.equal(computeVariance(new Float64Array(0)), 0);
+});
+
+// A signal with large random swings should have high variance.
+// A near-constant signal should have near-zero variance.
+// Pass: high-swing variance is much larger than near-constant variance.
+test('computeVariance is higher for noisy signal than quiet signal', () => {
+  const quiet = new Float64Array(64).fill(100);
+  quiet[0] = 100.1;  // tiny perturbation so it's not exactly zero
+  const noisy = new Float64Array(64);
+  for (let i = 0; i < 64; i++) noisy[i] = i % 2 === 0 ? 200 : 0;
+  assert.ok(computeVariance(noisy) > computeVariance(quiet),
+    'Expected noisy variance > quiet variance');
+});
+
+// Single-element array — only one value, no spread possible.
+// Pass: returns 0.
+test('computeVariance of single-element array returns 0', () => {
+  assert.equal(computeVariance(new Float64Array([999])), 0);
+});
+
+// All-zero array — degenerate case with no signal at all (e.g., black frame).
+// Pass: returns 0.
+test('computeVariance of all-zero array returns 0', () => {
+  assert.equal(computeVariance(new Float64Array(128)), 0);
+});
+
+// Variance should not depend on the overall level — shifting all values
+// by a constant should not change variance (translation invariance).
+// Pass: variance of [1,2,3] equals variance of [101,102,103].
+test('computeVariance is translation-invariant', () => {
+  const a = new Float64Array([1, 2, 3, 4, 5]);
+  const b = new Float64Array([101, 102, 103, 104, 105]);
+  assert.ok(Math.abs(computeVariance(a) - computeVariance(b)) < 1e-10,
+    'Expected same variance regardless of offset');
+});
+
+// Variance must always be non-negative — it's a sum of squares.
+// Pass: variance >= 0 even for negative input values.
+test('computeVariance is non-negative for negative inputs', () => {
+  const values = new Float64Array([-100, -200, -50, -300]);
+  assert.ok(computeVariance(values) >= 0,
+    `Expected non-negative variance, got ${computeVariance(values)}`);
 });

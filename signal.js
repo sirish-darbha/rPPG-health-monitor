@@ -201,6 +201,25 @@ export function findDominantPeak(magnitudes, samplingRate, bufferSize, freqMin, 
   return { frequencyHz, bpm: frequencyHz * 60, prominence };
 }
 
+// Compute the population variance of a signal — measures how spread out
+// the values are from their mean. Used for signal quality gating:
+//   - Very low variance → camera covered or no face (flat signal, no pulse)
+//   - Very high variance → excessive motion or lighting changes (noisy signal)
+//   - Moderate variance → likely a real pulse signal
+export function computeVariance(values) {
+  const n = values.length;
+  if (n === 0) return 0;
+  let mean = 0;
+  for (let i = 0; i < n; i++) mean += values[i];
+  mean /= n;
+  let sumSq = 0;
+  for (let i = 0; i < n; i++) {
+    const diff = values[i] - mean;
+    sumSq += diff * diff;
+  }
+  return sumSq / n;
+}
+
 export function computeSamplingRate(buf) {
   if (buf.count < 2) return 30;
   const { timestamps } = getBufferContents(buf);
